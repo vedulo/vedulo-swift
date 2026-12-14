@@ -9,7 +9,7 @@ Pod::Spec.new do |s|
   s.homepage         = 'https://vedulo.com'
   s.license          = { :type => 'MIT', :file => 'LICENSE' }
   s.author           = { 'Vedulo' => 'hello@vedulo.com' }
-  # Published from the public mirror of sdk/ios, tagged with the bare version (see .github/workflows/release-ios.yml).
+  # Published from the public mirror of sdk/ios, tagged with the bare version (see .github/workflows/sdk-ios.yml).
   s.source           = { :git => 'https://github.com/vedulo/vedulo-swift.git', :tag => s.version.to_s }
   s.ios.deployment_target = '14.0'
   s.tvos.deployment_target = '14.0'
