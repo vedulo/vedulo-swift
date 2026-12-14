@@ -1,7 +1,7 @@
 import Foundation
 
 /// What came back from a send: the HTTP status, or nil when the network failed, and how long the server asked to wait.
-public struct VeduloResponse {
+public struct VeduloResponse: Sendable {
     public let status: Int?
     public let retryAfter: TimeInterval?
     public init(status: Int?, retryAfter: TimeInterval? = nil) {
@@ -12,10 +12,10 @@ public struct VeduloResponse {
 
 /// Sends one prepared request. The default uses URLSession; tests pass their own.
 public protocol VeduloTransport: AnyObject {
-    func send(_ request: URLRequest, completion: @escaping (VeduloResponse) -> Void)
+    func send(_ request: URLRequest, completion: @escaping @Sendable (VeduloResponse) -> Void)
 }
 
-public final class VeduloURLSessionTransport: VeduloTransport {
+public final class VeduloURLSessionTransport: VeduloTransport, @unchecked Sendable {
     private let session: URLSession
 
     public init(session: URLSession? = nil) {
@@ -24,13 +24,13 @@ public final class VeduloURLSessionTransport: VeduloTransport {
         } else {
             let config = URLSessionConfiguration.default
             config.timeoutIntervalForRequest = 30
-            // Analytics should not keep a phone's radio busy: wait for a connection rather than fail at once.
+            // Fail at once when offline: the batch stays in the queue and goes when the network is back.
             config.waitsForConnectivity = false
             self.session = URLSession(configuration: config)
         }
     }
 
-    public func send(_ request: URLRequest, completion: @escaping (VeduloResponse) -> Void) {
+    public func send(_ request: URLRequest, completion: @escaping @Sendable (VeduloResponse) -> Void) {
         session.dataTask(with: request) { _, response, error in
             guard error == nil, let http = response as? HTTPURLResponse else {
                 completion(VeduloResponse(status: nil))

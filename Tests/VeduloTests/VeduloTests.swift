@@ -16,7 +16,7 @@ final class FakeTransport: VeduloTransport {
     private let lock = NSLock()
     init(_ answers: [VeduloResponse] = []) { self.answers = answers }
 
-    func send(_ request: URLRequest, completion: @escaping (VeduloResponse) -> Void) {
+    func send(_ request: URLRequest, completion: @escaping @Sendable (VeduloResponse) -> Void) {
         lock.lock()
         requests.append(request)
         let answer = answers.isEmpty ? VeduloResponse(status: 202) : answers.removeFirst()

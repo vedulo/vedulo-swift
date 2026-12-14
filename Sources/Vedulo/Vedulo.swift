@@ -16,7 +16,9 @@ import Network
 /// vedulo.identify("user-123", traits: ["plan": "pro"])
 /// vedulo.reset() // on sign-out
 /// ```
-public final class Vedulo {
+///
+/// Safe to call from any thread: every piece of its state lives on one serial queue of its own.
+public final class Vedulo: @unchecked Sendable {
     public struct Configuration {
         /// The project's public key (vd_pub_...). It can only add events, so it is safe in an app.
         public var key: String
@@ -40,14 +42,15 @@ public final class Vedulo {
     }
 
     /// The client made by `setup`, for apps that want one everywhere.
-    public private(set) static var shared: Vedulo?
+    public static var shared: Vedulo? { holder.get() }
 
+    /// Makes the client and keeps it as `shared`. Call once; a second call returns the first client.
     @discardableResult
     public static func setup(_ configuration: Configuration) -> Vedulo {
-        let client = Vedulo(configuration)
-        shared = client
-        return client
+        holder.setOnce { Vedulo(configuration) }
     }
+
+    private static let holder = Holder()
 
     static let anonKey = "vedulo_anon", userKey = "vedulo_user", groupKey = "vedulo_group", queueKey = "vedulo_queue",
         versionKey = "vedulo_version", optOutKey = "vedulo_opt_out"
@@ -74,7 +77,8 @@ public final class Vedulo {
     private var dirty = false
     private var failures = 0
     private var timer: DispatchWorkItem?
-    private var waiters: [() -> Void] = []
+    private var waiters: [@Sendable () -> Void] = []
+    private var wasOnline = true
     private var observers: [NSObjectProtocol] = []
     #if canImport(Network)
     private var monitor: AnyObject?
@@ -120,7 +124,10 @@ public final class Vedulo {
         if config.trackLifecycle { started(firstOnDevice: storedAnon == nil) }
         if observeSystem { observe() }
         if !queue.isEmpty { q.async { self.schedule(after: 0) } }
-        Device.refine { [weak self] device in self?.q.async { self?.context["device"] = device } }
+        Device.refine { [weak self] device in
+            guard let self else { return }
+            self.q.async { self.context["device"] = device }
+        }
     }
 
     deinit {
@@ -135,36 +142,36 @@ public final class Vedulo {
     /// Something that happened. `revenue` is money this event brought in; a purchase is better sent from your server,
     /// where nobody can forge it (see the README).
     public func track(_ event: String, properties: [String: Any]? = nil, revenue: Double? = nil) {
-        let props = Self.clean(properties)
-        q.async { self.enqueue(self.build(event, properties: props, revenue: revenue)) }
+        let props = Props(Self.clean(properties))
+        q.async { self.enqueue(self.build(event, properties: props.value, revenue: revenue)) }
     }
 
     /// A screen your app shows, by the name you give it. Events after it carry it, as events on a web page carry the page.
     public func screen(_ name: String, properties: [String: Any]? = nil) {
-        let props = Self.clean(properties)
+        let props = Props(Self.clean(properties))
         q.async {
             self.currentScreen = name
-            self.enqueue(self.build("screen_viewed", properties: props))
+            self.enqueue(self.build("screen_viewed", properties: props.value))
         }
     }
 
     /// Who this is, on sign-in. Everything this device did before joins them. Traits describe the person: plan, role.
     public func identify(_ userId: String, traits: [String: Any]? = nil) {
-        let props = Self.clean(traits)
+        let props = Props(Self.clean(traits))
         q.async {
             self.userId = userId
             self.storage.set(Self.userKey, userId)
-            self.enqueue(self.build("$identify", properties: props))
+            self.enqueue(self.build("$identify", properties: props.value))
         }
     }
 
     /// The account (a company, a team) this person is using now.
     public func group(_ groupId: String, traits: [String: Any]? = nil) {
-        let props = Self.clean(traits)
+        let props = Props(Self.clean(traits))
         q.async {
             self.groupId = groupId
             self.storage.set(Self.groupKey, groupId)
-            self.enqueue(self.build("$group", properties: props))
+            self.enqueue(self.build("$group", properties: props.value))
         }
     }
 
@@ -199,7 +206,7 @@ public final class Vedulo {
     }
 
     /// Sends what waits now. `completion` runs when this attempt is over, sent or not.
-    public func flush(completion: (() -> Void)? = nil) {
+    public func flush(completion: (@Sendable () -> Void)? = nil) {
         q.async { self.send(completion) }
     }
 
@@ -276,7 +283,7 @@ public final class Vedulo {
         done.forEach { $0() }
     }
 
-    private func send(_ done: (() -> Void)?) {
+    private func send(_ done: (@Sendable () -> Void)?) {
         if let done { waiters.append(done) }
         if sending { return }
         guard !queue.isEmpty, !optedOut else { return finish() }
@@ -328,7 +335,7 @@ public final class Vedulo {
     }
 
     /// The app went to the background: say so if asked, and send what waits while there is still time.
-    func didEnterBackground(_ done: (() -> Void)? = nil) {
+    func didEnterBackground(_ done: (@Sendable () -> Void)? = nil) {
         q.async {
             if self.config.trackLifecycle { self.enqueue(self.build("app_backgrounded", properties: nil)) }
             self.send(done)
@@ -349,13 +356,12 @@ public final class Vedulo {
         let center = NotificationCenter.default
         observers.append(center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] note in
             // Asks iOS for a little time to finish the send. The application comes with the notification, so this works in extensions too.
-            guard let app = note.object as? UIApplication else { self?.didEnterBackground(); return }
+            guard let self else { return }
+            let object = Unchecked(note.object)
             MainActor.assumeIsolated {
-                var task = UIBackgroundTaskIdentifier.invalid
-                task = app.beginBackgroundTask(withName: "vedulo.flush") { app.endBackgroundTask(task); task = .invalid }
-                self?.didEnterBackground {
-                    DispatchQueue.main.async { if task != .invalid { app.endBackgroundTask(task); task = .invalid } }
-                }
+                guard let app = object.value as? UIApplication else { return self.didEnterBackground() }
+                let task = BackgroundTask(app)
+                self.didEnterBackground { DispatchQueue.main.async { MainActor.assumeIsolated { task.end() } } }
             }
         })
         observers.append(center.addObserver(forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main) { [weak self] _ in
@@ -366,11 +372,12 @@ public final class Vedulo {
         if #available(iOS 12.0, macOS 10.14, tvOS 12.0, *) {
             // Back online: send what waited, rather than wait for the next backoff.
             let m = NWPathMonitor()
-            var wasOnline = true
+            // Runs on q, as everything else that touches state.
             m.pathUpdateHandler = { [weak self] path in
+                guard let self else { return }
                 let online = path.status == .satisfied
-                if online && !wasOnline { self?.flush() }
-                wasOnline = online
+                if online && !self.wasOnline { self.send(nil) }
+                self.wasOnline = online
             }
             m.start(queue: q)
             monitor = m
@@ -380,14 +387,19 @@ public final class Vedulo {
 
     // MARK: Helpers
 
-    private static let isoFormatter: ISO8601DateFormatter = {
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        f.timeZone = TimeZone(identifier: "UTC")
-        return f
-    }()
+    /// ISO8601DateFormatter is safe to share between threads (Apple's thread-safety summary), though not marked Sendable.
+    private struct ISO: @unchecked Sendable {
+        let formatter: ISO8601DateFormatter = {
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            f.timeZone = TimeZone(identifier: "UTC")
+            return f
+        }()
+    }
 
-    static func iso(_ date: Date) -> String { isoFormatter.string(from: date) }
+    private static let isoFormatter = ISO()
+
+    static func iso(_ date: Date) -> String { isoFormatter.formatter.string(from: date) }
 
     /// Properties become JSON: dates as ISO 8601, URLs as text. Anything JSON cannot hold drops the properties, never the event.
     static func clean(_ properties: [String: Any]?) -> [String: Any]? {
@@ -439,7 +451,7 @@ enum Device {
     }
 
     /// An iPad says tablet. UIKit answers this only on the main thread, so it may arrive a moment after start.
-    static func refine(_ set: @escaping (String) -> Void) {
+    static func refine(_ set: @escaping @Sendable (String) -> Void) {
         #if os(iOS)
         let ask = { MainActor.assumeIsolated { UIDevice.current.userInterfaceIdiom == .pad } }
         if Thread.isMainThread {
@@ -450,3 +462,56 @@ enum Device {
         #endif
     }
 }
+
+/// Properties on their way to Vedulo's queue. JSON values only (see `clean`), so nothing in them is shared or changed.
+struct Props: @unchecked Sendable {
+    let value: [String: Any]?
+    init(_ value: [String: Any]?) { self.value = value }
+}
+
+/// A value handed to the main actor on the main queue it already came from.
+struct Unchecked<T>: @unchecked Sendable {
+    let value: T
+    init(_ value: T) { self.value = value }
+}
+
+/// The client `setup` made, behind a lock.
+private final class Holder: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Vedulo?
+
+    func get() -> Vedulo? {
+        lock.lock(); defer { lock.unlock() }
+        return value
+    }
+
+    func setOnce(_ make: () -> Vedulo) -> Vedulo {
+        lock.lock(); defer { lock.unlock() }
+        if let value { return value }
+        let made = make()
+        value = made
+        return made
+    }
+}
+
+#if canImport(UIKit) && !os(watchOS)
+/// A little time from iOS to finish sending after the app leaves the screen, ended when the send is over or the time is up.
+@MainActor
+private final class BackgroundTask: @unchecked Sendable {
+    private let app: UIApplication
+    private var id = UIBackgroundTaskIdentifier.invalid
+
+    init(_ app: UIApplication) {
+        self.app = app
+        id = app.beginBackgroundTask(withName: "vedulo.flush") { [weak self] in
+            MainActor.assumeIsolated { self?.end() }
+        }
+    }
+
+    func end() {
+        guard id != .invalid else { return }
+        app.endBackgroundTask(id)
+        id = .invalid
+    }
+}
+#endif
