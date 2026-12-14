@@ -196,7 +196,8 @@ final class VeduloTests: XCTestCase {
         XCTAssertTrue(make().queued.isEmpty, "off by default")
 
         let storage = VeduloMemoryStorage()
-        let first = make(storage: storage, lifecycle: true, version: "1.0")
+        // Offline, so what going to the background sends stays to be looked at.
+        let first = make(storage: storage, transport: FakeTransport(Array(repeating: VeduloResponse(status: nil), count: 3)), lifecycle: true, version: "1.0")
         XCTAssertEqual(first.queued.map { $0["event"] as! String }, ["app_installed", "app_opened"])
         XCTAssertEqual(first.queued[1]["properties"] as? NSDictionary, ["version": "1.0", "from_background": false])
         first.didEnterBackground()
