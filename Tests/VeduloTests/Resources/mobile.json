@@ -1,0 +1,51 @@
+{
+  "about": "What every mobile SDK (React Native, Flutter, iOS, Android) sends for the same calls, with this clock, this device and these ids, taken in order: the first is the anonymous id made on first start, reset() takes the next one. Each SDK's own test makes these calls against a local mock server and compares what arrives with `request`; sdk/contract/contract.test.ts runs `request.body` through the real ingest with the public key. Change it only with every mobile SDK.",
+  "key": "vd_pub_test",
+  "host": "https://vedulo.example/",
+  "now": "2026-11-11T12:00:00.000Z",
+  "platform": "ios",
+  "app_version": "3.2.0",
+  "context": { "device": "mobile", "os": "iOS 17.4", "locale": "en-US" },
+  "ids": ["anon-1", "evt-1", "evt-2", "evt-3", "evt-4", "evt-5", "anon-2", "evt-6"],
+  "calls": [
+    { "call": "screen", "name": "Home", "properties": { "tab": "feed" } },
+    { "call": "track", "event": "project_created", "properties": { "template": "blank" } },
+    { "call": "identify", "user_id": "user-1", "traits": { "plan": "pro" } },
+    { "call": "group", "group_id": "acme", "traits": { "name": "Acme" } },
+    { "call": "track", "event": "coins_bought", "properties": { "pack": "coins_100", "currency": "EUR" }, "revenue": 4.99 },
+    { "call": "reset" },
+    { "call": "track", "event": "app_opened", "properties": { "version": "3.2.0", "from_background": true } },
+    { "call": "flush" }
+  ],
+  "request": {
+    "method": "POST",
+    "url": "https://vedulo.example/v1/events",
+    "headers": { "authorization": "Bearer vd_pub_test", "content-type": "application/json" },
+    "body": {
+      "sent_at": "2026-11-11T12:00:00.000Z",
+      "events": [
+        { "event": "screen_viewed", "event_id": "evt-1", "timestamp": "2026-11-11T12:00:00.000Z", "platform": "ios", "anonymous_id": "anon-1", "app_version": "3.2.0", "screen": "Home", "properties": { "tab": "feed" }, "context": { "device": "mobile", "os": "iOS 17.4", "locale": "en-US" } },
+        { "event": "project_created", "event_id": "evt-2", "timestamp": "2026-11-11T12:00:00.000Z", "platform": "ios", "anonymous_id": "anon-1", "app_version": "3.2.0", "screen": "Home", "properties": { "template": "blank" }, "context": { "device": "mobile", "os": "iOS 17.4", "locale": "en-US" } },
+        { "event": "$identify", "event_id": "evt-3", "timestamp": "2026-11-11T12:00:00.000Z", "platform": "ios", "anonymous_id": "anon-1", "user_id": "user-1", "app_version": "3.2.0", "screen": "Home", "properties": { "plan": "pro" }, "context": { "device": "mobile", "os": "iOS 17.4", "locale": "en-US" } },
+        { "event": "$group", "event_id": "evt-4", "timestamp": "2026-11-11T12:00:00.000Z", "platform": "ios", "anonymous_id": "anon-1", "user_id": "user-1", "group_id": "acme", "app_version": "3.2.0", "screen": "Home", "properties": { "name": "Acme" }, "context": { "device": "mobile", "os": "iOS 17.4", "locale": "en-US" } },
+        { "event": "coins_bought", "event_id": "evt-5", "timestamp": "2026-11-11T12:00:00.000Z", "platform": "ios", "anonymous_id": "anon-1", "user_id": "user-1", "group_id": "acme", "app_version": "3.2.0", "screen": "Home", "properties": { "pack": "coins_100", "currency": "EUR" }, "revenue": 4.99, "context": { "device": "mobile", "os": "iOS 17.4", "locale": "en-US" } },
+        { "event": "app_opened", "event_id": "evt-6", "timestamp": "2026-11-11T12:00:00.000Z", "platform": "ios", "anonymous_id": "anon-2", "app_version": "3.2.0", "screen": "Home", "properties": { "version": "3.2.0", "from_background": true }, "context": { "device": "mobile", "os": "iOS 17.4", "locale": "en-US" } }
+      ]
+    }
+  },
+  "retries": {
+    "about": "As for server SDKs (golden.json): a batch is resent unchanged, with the same event ids, so the server counts it once. A network failure is resent too.",
+    "resend": [408, 429, 500, 502, 503, 504],
+    "drop": [400, 401, 403, 413],
+    "backoff_seconds": "min(2 ** failures, 300), or Retry-After when the server sends it"
+  },
+  "lifecycle": {
+    "about": "Only when the app turns it on (off by default). Each is an ordinary event, so it needs no special name.",
+    "app_installed": "the first start on this device: { version }",
+    "app_updated": "the first start of a new version: { version, previous_version }",
+    "app_opened": "a start, and each return from the background: { version, from_background }",
+    "app_backgrounded": "the app left the screen: {} (and the queue is sent)"
+  },
+  "storage": "What a device keeps: vedulo_anon, vedulo_user, vedulo_group, vedulo_queue (at most 1000 events, oldest dropped first), vedulo_version (only with lifecycle events) and vedulo_opt_out.",
+  "never": "No SDK reads the screen, views, text, touches or the advertising id (IDFA, GAID). It sends only what the app passes in, the app's version, the OS and its version, phone or tablet, and the locale (decision 0003)."
+}
