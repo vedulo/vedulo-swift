@@ -7,6 +7,9 @@ let golden: [String: Any] = {
     return try! JSONSerialization.jsonObject(with: Data(contentsOf: url)) as! [String: Any]
 }()
 
+/// The product's names before it was Vedulo (decision 0092), in pieces so this file does not hold them.
+let oldNames = ["\\b" + "h" + "z\\b", "h" + "z_", "hu" + "balz"].joined(separator: "|")
+
 final class FakeTransport: VeduloTransport {
     var answers: [VeduloResponse]
     private(set) var requests: [URLRequest] = []
@@ -255,7 +258,7 @@ final class VeduloTests: XCTestCase {
         for file in files {
             let text = try String(contentsOf: file, encoding: .utf8)
             for word in forbidden { XCTAssertFalse(text.contains(word), "\(file.lastPathComponent) uses \(word)") }
-            XCTAssertFalse(text.range(of: #"\bhz\b|hz_|hubalz"#, options: [.regularExpression, .caseInsensitive]) != nil, "only Vedulo names")
+            XCTAssertFalse(text.range(of: oldNames, options: [.regularExpression, .caseInsensitive]) != nil, "only Vedulo names")
         }
     }
 }
